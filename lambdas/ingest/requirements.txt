@@ -1,0 +1,2 @@
+# boto3 viene en el runtime de Lambda Python; lo dejamos vacío.
+# Si en el futuro necesitas pydantic, aws-lambda-powertools, etc., agrégalas aquí.

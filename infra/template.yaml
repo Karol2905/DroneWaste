@@ -1,0 +1,184 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: DroneWaste demo infrastructure (IoT Core + Lambdas + DynamoDB + S3)
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: dronewaste
+  Environment:
+    Type: String
+    Default: demo
+    AllowedValues: [demo, staging, prod]
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 512
+    Tracing: Active
+    Environment:
+      Variables:
+        PROJECT: !Ref ProjectName
+        ENV: !Ref Environment
+        STATE_TABLE: !Ref ContainerStateTable
+        ROUTES_TABLE: !Ref RoutesTable
+        EVENTS_BUCKET: !Ref EventsBucket
+        ROUTER_FUNCTION_NAME: !Sub "${ProjectName}-${Environment}-router"
+        LOG_LEVEL: INFO
+
+Resources:
+
+  # ===== Storage =====
+
+  ContainerStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Environment}-state"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: container_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: container_id
+          KeyType: HASH
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+
+  RoutesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Environment}-routes"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: route_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: route_id
+          KeyType: HASH
+        - AttributeName: created_at
+          KeyType: RANGE
+
+  EventsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-${Environment}-events-${AWS::AccountId}"
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAfter7Days
+            Status: Enabled
+            ExpirationInDays: 7
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # ===== Lambdas =====
+
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Environment}-ingest"
+      CodeUri: ../lambdas/ingest/
+      Handler: app.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ContainerStateTable
+        - S3WritePolicy:
+            BucketName: !Ref EventsBucket
+        - LambdaInvokePolicy:
+            FunctionName: !Sub "${ProjectName}-${Environment}-router"
+
+  RouterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Environment}-router"
+      CodeUri: ../lambdas/router/
+      Handler: app.handler
+      Timeout: 60
+      MemorySize: 1024
+      # Crítico: serializa las invocaciones del router. Sin esto, cada overflow
+      # detectado dispara una Lambda nueva en paralelo (decenas concurrentes).
+      # Con 1, las invocaciones async se encolan y procesan una a la vez —
+      # equivalente al debounce que tiene el modo local.
+      ReservedConcurrentExecutions: 1
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ContainerStateTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RoutesTable
+
+  # ===== IoT Core =====
+
+  IngestFromIoTPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref IngestFunction
+      Action: lambda:InvokeFunction
+      Principal: iot.amazonaws.com
+      SourceArn: !GetAtt IoTRule.Arn
+
+  IoTRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      RuleName: !Sub "${ProjectName}_${Environment}_ingest"
+      TopicRulePayload:
+        Sql: !Sub "SELECT *, topic(2) as drone_id FROM 'dronewaste/+/observations'"
+        AwsIotSqlVersion: "2016-03-23"
+        RuleDisabled: false
+        Actions:
+          - Lambda:
+              FunctionArn: !GetAtt IngestFunction.Arn
+
+  DronePolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyName: !Sub "${ProjectName}-${Environment}-drone-policy"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - iot:Connect
+            Resource:
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:client/${!iot:ClientId}"
+          - Effect: Allow
+            Action:
+              - iot:Publish
+            Resource:
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/dronewaste/*/observations"
+          - Effect: Allow
+            Action:
+              - iot:Subscribe
+              - iot:Receive
+            Resource:
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/dronewaste/*/commands"
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/dronewaste/*/commands"
+
+Outputs:
+  IoTEndpoint:
+    Description: IoT Core ATS endpoint (use for MQTT connection)
+    Value: !Sub "Run: aws iot describe-endpoint --endpoint-type iot:Data-ATS"
+  StateTableName:
+    Value: !Ref ContainerStateTable
+    Export:
+      Name: !Sub "${AWS::StackName}-StateTable"
+  RoutesTableName:
+    Value: !Ref RoutesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-RoutesTable"
+  EventsBucketName:
+    Value: !Ref EventsBucket
+    Export:
+      Name: !Sub "${AWS::StackName}-EventsBucket"
+  DronePolicyName:
+    Value: !Ref DronePolicy
+    Export:
+      Name: !Sub "${AWS::StackName}-DronePolicy"
+  IngestFunctionArn:
+    Value: !GetAtt IngestFunction.Arn
+  RouterFunctionArn:
+    Value: !GetAtt RouterFunction.Arn

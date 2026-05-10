@@ -1,0 +1,9 @@
+# Requirements para el modo local de DroneWaste.
+# No requiere boto3 ni AWS SDKs.
+
+paho-mqtt>=2.0.0
+ortools>=9.10,<10.0
+streamlit>=1.30.0
+folium>=0.15.0
+streamlit-folium>=0.18.0
+pandas>=2.0.0

@@ -1,0 +1,17 @@
+# Requirements globales para desarrollo local de la demo DroneWaste
+# Las Lambdas tienen sus propios requirements en lambdas/*/requirements.txt
+# El dashboard tiene su propio requirements en dashboard/requirements.txt
+
+# AWS SDK
+boto3>=1.34.0
+
+# IoT MQTT (simulador del dron)
+awsiotsdk>=1.21.0
+awscrt>=0.23.0
+
+# Solver D-VRP (para test_solver.py local)
+ortools>=9.10,<10.0
+
+# Utilidades
+pyyaml>=6.0
+requests>=2.31.0

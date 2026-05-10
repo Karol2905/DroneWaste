@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# AWS
+.aws-sam/
+samconfig.local.toml
+
+# Certificados (NUNCA commitear)
+simulator/certs/*.pem
+simulator/certs/*.key
+simulator/certs/*.arn
+
+# Modelos (pesados)
+model/*.tflite
+model/*.keras
+model/*.h5
+synthetic_data/
+
+# Datos generados
+data/*.geojson
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
